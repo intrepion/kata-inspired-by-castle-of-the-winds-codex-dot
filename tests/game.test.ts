@@ -391,3 +391,74 @@ test('diagonal movement and melee take one beat while blocked corners are free',
  f.tiles[5]='#'+'.'.repeat(W-2)+'#';f.enemies=[{id:88,name:'Test pursuer',x:6,y:6,hp:20,attack:3,ranged:false,boss:false}];
  const struck=act(s,{type:'move',dx:1,dy:1});assert.deepEqual(struck.pos,s.pos);assert.equal(struck.floors[0].enemies[0].hp,16);assert.ok(struck.hp<s.hp);
 });
+
+test("finishing the Bellkeeper grants one reward and enables a consistent victory save", () => {
+  const s = newGame(2718);
+  s.floor = 3;
+  const floor = s.floors[2];
+  const bellkeeper = floor.enemies.find((e) => e.boss)!;
+  assert.ok(bellkeeper);
+  s.pos = [
+    { x: bellkeeper.x - 1, y: bellkeeper.y },
+    { x: bellkeeper.x + 1, y: bellkeeper.y },
+    { x: bellkeeper.x, y: bellkeeper.y - 1 },
+    { x: bellkeeper.x, y: bellkeeper.y + 1 },
+  ].find(
+    (p) =>
+      tile(floor, p) !== "#" &&
+      !floor.enemies.some((e) => e.x === p.x && e.y === p.y),
+  )!;
+  assert.ok(s.pos);
+  bellkeeper.hp = 1;
+  for (const depth of s.floors) depth.claimed = true;
+  s.seals = 3;
+  assert.deepEqual(decode(encode(s)), s);
+
+  const slain = act(s, {
+    type: "move",
+    dx: bellkeeper.x - s.pos.x,
+    dy: bellkeeper.y - s.pos.y,
+  });
+  assert.equal(slain.bossDead, true);
+  assert.equal(slain.xp, s.xp + 6);
+  assert.equal(slain.gold, s.gold + 8);
+  assert.equal(
+    slain.floors[2].enemies.some((e) => e.boss),
+    false,
+  );
+  assert.ok(slain.log.some((entry) => entry.includes("The Bellkeeper falls")));
+  assert.deepEqual(decode(encode(slain)), slain);
+  assert.equal(decode(encode({ ...slain, won: true })), null);
+
+  const won = act(
+    { ...slain, floor: 0, pos: { x: 7, y: 3 } },
+    { type: "light" },
+  );
+  assert.equal(won.won, true);
+  assert.deepEqual(decode(encode(won)), won);
+  assert.deepEqual(act(won, { type: "light" }), won);
+  assert.equal(s.bossDead, false);
+});
+
+test("rejects saves with inconsistent seals, guardian status, or a position beyond refuge", () => {
+  const s = newGame(2718);
+  assert.equal(decode(encode({ ...s, seals: 1 })), null);
+  assert.equal(decode(encode({ ...s, bossDead: true })), null);
+  assert.equal(decode(encode({ ...s, won: true })), null);
+  assert.equal(decode(encode({ ...s, pos: { x: 8, y: 3 } })), null);
+  assert.deepEqual(decode(encode(s)), s);
+});
+
+test("uncastable magic and malformed movement preserve a complete turn", () => {
+  const s = newGame(2718);
+  const ward = act(s, { type: "cast", spell: "ward" });
+  assert.equal(ward.turn, s.turn);
+  assert.equal(ward.mana, s.mana);
+  assert.match(ward.log.at(-1)!, /Learn the spell first/);
+  const mend = act(s, { type: "heal" });
+  assert.equal(mend.turn, s.turn);
+  assert.equal(mend.mana, s.mana);
+  assert.match(mend.log.at(-1)!, /Mend requires injury/);
+  assert.deepEqual(act(s, { type: "move", dx: 2, dy: 0 }), s);
+  assert.deepEqual(act(s, { type: "move", dx: 0, dy: 0.5 }), s);
+});
